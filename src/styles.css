@@ -56,8 +56,117 @@ button {
 
 .app-shell {
   display: flex;
+  flex-direction: column;
   height: 100vh;
   overflow: hidden;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid rgba(215, 223, 236, 0.82);
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(18px);
+}
+
+.topbar__brand {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.topbar__brand strong {
+  font-size: 1rem;
+  letter-spacing: -0.03em;
+}
+
+.topbar__eyebrow,
+.main-view__eyebrow {
+  color: var(--accent);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.topbar__nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.topbar__button {
+  min-height: 2.5rem;
+  padding: 0.55rem 0.95rem;
+  border: 1px solid rgba(188, 200, 219, 0.9);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.topbar__button:hover,
+.topbar__button:focus-visible {
+  border-color: rgba(46, 107, 255, 0.32);
+  color: var(--accent);
+  outline: none;
+}
+
+.topbar__button--active {
+  border-color: rgba(46, 107, 255, 0.34);
+  background: rgba(239, 246, 255, 0.92);
+  color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(46, 107, 255, 0.08);
+}
+
+.app-layout {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+}
+
+.main-view {
+  flex: 0 0 36rem;
+  min-width: 22rem;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  padding: 1.4rem 1.35rem 1.8rem;
+  border-right: 1px solid rgba(215, 223, 236, 0.85);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(244, 247, 251, 0.88));
+}
+
+.app-layout--focus .main-view {
+  flex: 1 1 auto;
+}
+
+.main-view__header {
+  display: grid;
+  gap: 0.55rem;
+  margin-bottom: 1.4rem;
+}
+
+.main-view__header h1 {
+  margin: 0;
+  font-size: 2rem;
+  line-height: 1;
+  letter-spacing: -0.05em;
+}
+
+.main-view__lead {
+  max-width: 42rem;
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.main-view__body {
+  display: grid;
+  gap: 1.4rem;
 }
 
 .canvas {
@@ -72,6 +181,10 @@ button {
     rgba(255, 255, 255, 0.8),
     rgba(244, 247, 251, 0.65)
   );
+}
+
+.canvas--hidden {
+  display: none;
 }
 
 .canvas--dragging {
@@ -150,7 +263,7 @@ button {
 }
 
 .system-stage-overlay {
-  position: fixed;
+  position: absolute;
   left: 1rem;
   bottom: 1rem;
   z-index: 20;
@@ -166,7 +279,7 @@ button {
 }
 
 .canvas-toolbar {
-  position: fixed;
+  position: absolute;
   top: 1rem;
   left: 1rem;
   z-index: 21;
@@ -475,6 +588,13 @@ button {
   margin: 0;
 }
 
+.section-hint {
+  color: var(--muted-soft);
+  font-size: 0.72rem;
+  line-height: 1.35;
+  text-align: right;
+}
+
 .status-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -685,6 +805,11 @@ button {
   line-height: 1.45;
 }
 
+.entity-card__copy--muted {
+  margin-top: 0.75rem;
+  color: var(--muted);
+}
+
 .entity-actions {
   display: flex;
   flex-wrap: wrap;
@@ -765,6 +890,33 @@ button {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.75rem;
+}
+
+.link-grid {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.link-card {
+  display: grid;
+  gap: 0.55rem;
+  padding: 1rem;
+  border-radius: 1rem;
+  border: 1px solid rgba(215, 223, 236, 0.88);
+  background: rgba(248, 251, 255, 0.86);
+}
+
+.link-card__title {
+  color: var(--text);
+  font-size: 0.86rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.link-card__copy {
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.4;
 }
 
 .field__label {
@@ -918,6 +1070,55 @@ button {
   line-height: 1.42;
 }
 
+.workflow-stepper {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.55rem;
+  margin: 0 0 0.9rem;
+  padding: 0;
+  list-style: none;
+}
+
+.workflow-stepper__item {
+  display: grid;
+  justify-items: center;
+  gap: 0.4rem;
+  padding: 0.75rem 0.45rem;
+  border-radius: 1rem;
+  border: 1px solid rgba(215, 223, 236, 0.88);
+  background: rgba(247, 250, 253, 0.82);
+  color: var(--muted-soft);
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.workflow-stepper__item--done {
+  border-color: rgba(15, 157, 115, 0.24);
+  background: rgba(233, 248, 242, 0.92);
+  color: var(--ok);
+}
+
+.workflow-stepper__item--active {
+  border-color: rgba(46, 107, 255, 0.28);
+  background: rgba(239, 246, 255, 0.94);
+  color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(46, 107, 255, 0.08);
+}
+
+.workflow-stepper__index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid currentColor;
+  font-size: 0.72rem;
+}
+
 .score-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -963,12 +1164,61 @@ button {
   line-height: 1.42;
 }
 
+.main-view__body > .panel-section + .panel-section,
+.workspace-main > .panel-section + .panel-section,
+.workspace-rail > .panel-section + .panel-section {
+  margin-top: 0;
+}
+
+.workspace-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(18rem, 0.95fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.workspace-main,
+.workspace-rail {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+  min-width: 0;
+}
+
+.workspace-rail {
+  position: sticky;
+  top: 0;
+}
+
+@media (max-width: 1200px) {
+  .workspace-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .workspace-rail {
+    position: static;
+  }
+}
+
 @media (max-width: 980px) {
-  .app-shell {
+  .topbar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .app-layout {
     flex-direction: column;
     height: auto;
-    min-height: 100vh;
+    min-height: 0;
     overflow: auto;
+  }
+
+  .main-view {
+    flex-basis: auto;
+    width: 100%;
+    min-width: 0;
+    border-right: 0;
+    border-bottom: 1px solid rgba(215, 223, 236, 0.85);
   }
 
   .sidebar {
@@ -979,9 +1229,21 @@ button {
     border-top: 1px solid rgba(189, 201, 220, 0.85);
     box-shadow: 0 -12px 36px rgba(25, 39, 70, 0.08);
   }
+
+  .workflow-stepper {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 640px) {
+  .main-view {
+    padding: 1.1rem 1rem 1.35rem;
+  }
+
+  .main-view__header h1 {
+    font-size: 1.55rem;
+  }
+
   .system-stage-overlay {
     left: 0.75rem;
     bottom: 0.75rem;

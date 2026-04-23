@@ -1,14 +1,22 @@
 import "./styles.css";
 import { appDataAccessor } from "./data-access";
 import {
+  getActiveFocusCycle,
   findPatternById,
   getActiveFocusCycleForPattern,
   getActivePatternForNode,
+  getCauseTreeDraft,
+  getCauseTreeForPattern,
   getInitialDiagnosticState,
   getLinkedNodesForPattern,
+  getLinkedPatternCountForNode,
+  getNodeMeta,
   getPatternEditorDraft,
+  getPatternLinkRole,
   getPatternsForNode,
   getPrimaryBottleneckForPattern,
+  getWorkflowStepForPattern,
+  isCauseTreeComplete,
   persistDiagnosticState,
   type DiagnosticState,
 } from "./diagnostics";
@@ -26,33 +34,45 @@ import {
   STAGE_HEIGHT,
   STAGE_WIDTH,
   WHEEL_ZOOM_SENSITIVITY,
+  WORKFLOW_STEPS,
   ZOOM_STEP,
   breakStageLabels,
+  focusCycleStatusLabels,
   markerStyles,
   nodeLayout,
   nodeOrder,
   nodesData,
   patternRoleLabels,
+  patternStatusLabels,
+  workflowStepLabels,
   type AnchorSide,
   type BottleneckSelection,
-  type BreakStage,
+   type BreakStage,
+  type CauseTree,
   type EdgeKind,
   type FocusCycle,
   type FocusCycleStatus,
   type IconName,
   type MarkerState,
+  type NodeMeta,
   type NodeId,
   type Pattern,
   type PatternNodeLink,
-  type PatternNodeRole,
   type PatternStatus,
   type Point,
   type Rect,
   type StageLayoutMap,
+  type WorkflowStep,
 } from "./domain";
 
 type MarkerMap = Partial<Record<NodeId, MarkerState>>;
-type SidebarMode = "node" | "patterns" | null;
+type ViewMode =
+  | "overview"
+  | "systemMap"
+  | "patterns"
+  | "patternWorkspace"
+  | "activeCycle";
+type SidebarMode = "node" | null;
 type PatternFilter = PatternStatus | "all";
 
 type NodeDomRefs = {
@@ -76,8 +96,10 @@ type StageMountOptions<TId extends string, TRefs extends StageSurfaceRef> = {
 };
 
 type AppRefs = {
+  appLayout: HTMLElement;
   canvasRoot: HTMLElement;
   canvas: HTMLCanvasElement;
+  mainView: HTMLElement;
   nodesHost: HTMLElement;
   sidebar: HTMLElement;
   sidebarContent: HTMLElement;
@@ -91,6 +113,7 @@ const diagnosticState = getInitialDiagnosticState();
 
 const state: DiagnosticState & {
   markers: MarkerMap;
+  viewMode: ViewMode;
   sidebarMode: SidebarMode;
   selectedNodeId: NodeId | null;
   selectedPatternId: Pattern["id"] | null;
@@ -99,8 +122,10 @@ const state: DiagnosticState & {
   panX: number;
   panY: number;
   editingPatternId: Pattern["id"] | null;
+  pendingLinkedNodeId: NodeId | null;
 } = {
   markers: getInitialMarkers(),
+  viewMode: "overview",
   sidebarMode: null,
   selectedNodeId: null,
   selectedPatternId: diagnosticState.patterns[0]?.id ?? null,
@@ -110,6 +135,7 @@ const state: DiagnosticState & {
   panY: 0,
   ...diagnosticState,
   editingPatternId: null,
+  pendingLinkedNodeId: null,
 };
 
 const app = getAppRoot();
@@ -144,61 +170,106 @@ window.addEventListener("pointercancel", handleCanvasPointerUp);
 viewportResizeObserver.observe(refs.canvasRoot);
 
 syncNodeUi();
-renderSidebar();
-syncZoomUi();
-queueCanvasRender();
+renderAppUi();
 
 function initApp() {
   app.innerHTML = `
     <div class="app-shell">
-      <main class="canvas" data-canvas-root aria-label="Канвас системи">
-        <canvas
-          class="system-canvas"
-          data-system-canvas
-          aria-label="Канвас зв’язків і контурів"
-        ></canvas>
-        <div class="system-nodes" data-system-nodes></div>
-        <div class="system-stage-overlay" aria-hidden="false">
-          <div class="canvas-toolbar" aria-label="Навігація застосунку">
-            <button
-              type="button"
-              class="canvas-toolbar__button"
-              data-open-patterns
-              aria-label="Відкрити список патернів"
-            >
-              Patterns
-            </button>
-          </div>
-          <div class="zoom-controls" aria-label="Керування масштабом">
-            <button
-              type="button"
-              class="zoom-button"
-              data-zoom-action="out"
-              aria-label="Зменшити масштаб"
-            >
-              −
-            </button>
-            <output class="zoom-readout" data-zoom-value>100%</output>
-            <button
-              type="button"
-              class="zoom-button"
-              data-zoom-action="in"
-              aria-label="Збільшити масштаб"
-            >
-              +
-            </button>
-          </div>
+      <header class="topbar" aria-label="Головна навігація">
+        <div class="topbar__brand">
+          <span class="topbar__eyebrow">Kairos V1</span>
+          <strong>Системна діагностика</strong>
         </div>
-      </main>
+        <nav class="topbar__nav">
+          <button
+            type="button"
+            class="topbar__button"
+            data-open-overview
+            aria-label="Відкрити огляд"
+          >
+            Огляд
+          </button>
+          <button
+            type="button"
+            class="topbar__button"
+            data-open-system-map
+            aria-label="Відкрити карту системи"
+          >
+            Карта
+          </button>
+          <button
+            type="button"
+            class="topbar__button"
+            data-open-patterns
+            aria-label="Відкрити список патернів"
+          >
+            Патерни
+          </button>
+          <button
+            type="button"
+            class="topbar__button"
+            data-open-active-cycle
+            aria-label="Відкрити активний цикл"
+          >
+            Активний цикл
+          </button>
+        </nav>
+      </header>
 
-      <aside class="sidebar sidebar--hidden" data-sidebar aria-label="Детальний перегляд вузла">
-        <div class="sidebar__content" data-sidebar-content></div>
-      </aside>
+      <div class="app-layout" data-app-layout>
+        <section class="main-view" data-main-view aria-label="Головний контент"></section>
+
+        <main class="canvas" data-canvas-root aria-label="Канвас системи">
+          <canvas
+            class="system-canvas"
+            data-system-canvas
+            aria-label="Канвас зв’язків і контурів"
+          ></canvas>
+          <div class="system-nodes" data-system-nodes></div>
+          <div class="system-stage-overlay" aria-hidden="false">
+            <div class="canvas-toolbar" aria-label="Керування картою">
+              <button
+                type="button"
+                class="canvas-toolbar__button"
+                data-open-overview
+                aria-label="Повернутися до огляду"
+              >
+                Огляд
+              </button>
+            </div>
+            <div class="zoom-controls" aria-label="Керування масштабом">
+              <button
+                type="button"
+                class="zoom-button"
+                data-zoom-action="out"
+                aria-label="Зменшити масштаб"
+              >
+                −
+              </button>
+              <output class="zoom-readout" data-zoom-value>100%</output>
+              <button
+                type="button"
+                class="zoom-button"
+                data-zoom-action="in"
+                aria-label="Збільшити масштаб"
+              >
+                +
+              </button>
+            </div>
+          </div>
+        </main>
+
+        <aside class="sidebar sidebar--hidden" data-sidebar aria-label="Бічна робоча панель">
+          <div class="sidebar__content" data-sidebar-content></div>
+        </aside>
+      </div>
     </div>
   `;
 
+  const appLayout = app.querySelector<HTMLElement>("[data-app-layout]");
   const canvasRoot = app.querySelector<HTMLElement>("[data-canvas-root]");
   const canvas = app.querySelector<HTMLCanvasElement>("[data-system-canvas]");
+  const mainView = app.querySelector<HTMLElement>("[data-main-view]");
   const sidebar = app.querySelector<HTMLElement>("[data-sidebar]");
   const sidebarContent = app.querySelector<HTMLElement>(
     "[data-sidebar-content]",
@@ -213,8 +284,10 @@ function initApp() {
   );
 
   if (
+    !appLayout ||
     !canvasRoot ||
     !canvas ||
+    !mainView ||
     !sidebar ||
     !sidebarContent ||
     !nodesHost ||
@@ -253,8 +326,10 @@ function initApp() {
   });
 
   return {
+    appLayout,
     canvasRoot,
     canvas,
+    mainView,
     nodesHost,
     sidebar,
     sidebarContent,
@@ -281,8 +356,23 @@ function handleClick(event: Event) {
     return;
   }
 
+  if (target.closest("[data-open-overview]")) {
+    openOverviewView();
+    return;
+  }
+
+  if (target.closest("[data-open-system-map]")) {
+    openSystemMapView();
+    return;
+  }
+
   if (target.closest("[data-open-patterns]")) {
-    openPatternsPanel();
+    openPatternsView();
+    return;
+  }
+
+  if (target.closest("[data-open-active-cycle]")) {
+    openActiveCycleView();
     return;
   }
 
@@ -302,7 +392,7 @@ function handleClick(event: Event) {
   const selectPatternButton = target.closest<HTMLElement>("[data-select-pattern]");
 
   if (selectPatternButton) {
-    openPatternsPanel(selectPatternButton.dataset.selectPattern as Pattern["id"]);
+    openPatternWorkspace(selectPatternButton.dataset.selectPattern as Pattern["id"]);
     return;
   }
 
@@ -311,7 +401,7 @@ function handleClick(event: Event) {
   );
 
   if (openPatternDetailButton) {
-    openPatternsPanel(
+    openPatternWorkspace(
       openPatternDetailButton.dataset.openPatternDetail as Pattern["id"],
     );
     return;
@@ -327,16 +417,22 @@ function handleClick(event: Event) {
   const addPatternButton = target.closest<HTMLElement>("[data-add-pattern]");
 
   if (addPatternButton) {
-    state.editingPatternId = null;
-    renderSidebar();
+    startPatternCreation();
     return;
   }
 
   const editPatternButton = target.closest<HTMLElement>("[data-edit-pattern]");
 
   if (editPatternButton) {
-    state.editingPatternId = editPatternButton.dataset.editPattern ?? null;
-    renderSidebar();
+    openPatternWorkspace(editPatternButton.dataset.editPattern as Pattern["id"]);
+    return;
+  }
+
+  const startPatternButton = target.closest<HTMLElement>("[data-start-pattern]");
+
+  if (startPatternButton) {
+    const linkedNodeId = (startPatternButton.dataset.startPattern as NodeId) ?? null;
+    startPatternCreation(linkedNodeId);
     return;
   }
 
@@ -395,16 +491,40 @@ function handleChange(event: Event) {
     state.selectedPatternId = getFilteredPatterns()[0]?.id ?? null;
   }
 
-  renderSidebar();
+  renderAppUi();
 }
 
 function handleSubmit(event: Event) {
   const target = event.target as HTMLElement;
+  const nodeMetaForm = target.closest<HTMLFormElement>("[data-node-note-form]");
+
+  if (nodeMetaForm) {
+    event.preventDefault();
+    saveNodeMetaFromForm(nodeMetaForm);
+    return;
+  }
+
   const patternForm = target.closest<HTMLFormElement>("[data-pattern-form]");
 
   if (patternForm) {
     event.preventDefault();
     savePatternFromForm(patternForm);
+    return;
+  }
+
+  const patternLinksForm = target.closest<HTMLFormElement>("[data-pattern-links-form]");
+
+  if (patternLinksForm) {
+    event.preventDefault();
+    savePatternLinksFromForm(patternLinksForm);
+    return;
+  }
+
+  const causeTreeForm = target.closest<HTMLFormElement>("[data-cause-tree-form]");
+
+  if (causeTreeForm) {
+    event.preventDefault();
+    saveCauseTreeFromForm(causeTreeForm);
     return;
   }
 
@@ -541,30 +661,84 @@ function selectNode(id: NodeId | null) {
     return;
   }
 
+  state.viewMode = "systemMap";
   state.sidebarMode = id ? "node" : null;
   state.selectedNodeId = id;
-  state.selectedPatternId = null;
   state.editingPatternId = null;
+  state.pendingLinkedNodeId = null;
   syncNodeUi();
-  renderSidebar();
+  renderAppUi();
 }
 
-function openPatternsPanel(patternId?: Pattern["id"] | null) {
-  state.sidebarMode = "patterns";
+function openOverviewView() {
+  state.viewMode = "overview";
+  state.sidebarMode = null;
   state.selectedNodeId = null;
-  state.selectedPatternId = patternId ?? state.selectedPatternId ?? state.patterns[0]?.id ?? null;
+  renderAppUi();
+}
+
+function openSystemMapView() {
+  state.viewMode = "systemMap";
+  renderAppUi();
+}
+
+function openPatternsView() {
+  state.viewMode = "patterns";
+  state.sidebarMode = null;
+  state.selectedNodeId = null;
+  state.pendingLinkedNodeId = null;
+  renderAppUi();
+}
+
+function openPatternWorkspace(patternId?: Pattern["id"] | null) {
+  state.viewMode = "patternWorkspace";
+  state.sidebarMode = null;
+  state.selectedNodeId = null;
+  state.pendingLinkedNodeId = null;
+
+  const explicitPattern = findPatternById(state, patternId ?? null);
+
+  if (
+    explicitPattern &&
+    state.patternFilter !== "all" &&
+    state.patternFilter !== explicitPattern.status
+  ) {
+    state.patternFilter = explicitPattern.status;
+  }
+
+  const nextPatternId =
+    patternId === null
+      ? null
+      : patternId ?? state.selectedPatternId ?? getFilteredPatterns()[0]?.id ?? null;
+
+  state.selectedPatternId = nextPatternId;
+  state.editingPatternId = nextPatternId;
+  renderAppUi();
+}
+
+function startPatternCreation(linkedNodeId: NodeId | null = null) {
+  state.viewMode = "patternWorkspace";
+  state.sidebarMode = null;
+  state.selectedNodeId = null;
+  state.selectedPatternId = null;
   state.editingPatternId = null;
-  syncNodeUi();
-  renderSidebar();
+  state.pendingLinkedNodeId = linkedNodeId;
+  renderAppUi();
+}
+
+function openActiveCycleView() {
+  state.viewMode = "activeCycle";
+  state.sidebarMode = null;
+  state.selectedNodeId = null;
+  state.pendingLinkedNodeId = null;
+  renderAppUi();
 }
 
 function closeSidebar() {
   state.sidebarMode = null;
   state.selectedNodeId = null;
-  state.selectedPatternId = null;
-  state.editingPatternId = null;
   syncNodeUi();
-  renderSidebar();
+  renderAppUi();
 }
 
 function unlinkPatternFromNode(patternId: Pattern["id"], nodeId: NodeId) {
@@ -577,14 +751,10 @@ function unlinkPatternFromNode(patternId: Pattern["id"], nodeId: NodeId) {
     state.editingPatternId = null;
   }
 
-  renderSidebar();
+  renderAppUi();
 }
 
 function savePatternFromForm(form: HTMLFormElement) {
-  if (!state.selectedNodeId) {
-    return;
-  }
-
   const formData = new FormData(form);
   const patternId = String(formData.get("pattern_id") || "").trim();
   const title = String(formData.get("title") || "").trim();
@@ -607,8 +777,6 @@ function savePatternFromForm(form: HTMLFormElement) {
       findPatternById(state, patternId)?.createdAt ??
       new Date().toISOString().slice(0, 10),
   };
-
-  const role = String(formData.get("node_role") || "affected") as PatternNodeRole;
   const existingPatternIndex = state.patterns.findIndex(
     (candidate) => candidate.id === pattern.id,
   );
@@ -620,29 +788,134 @@ function savePatternFromForm(form: HTMLFormElement) {
   } else {
     state.patterns = [pattern, ...state.patterns];
   }
+  if (
+    !patternId &&
+    state.pendingLinkedNodeId &&
+    !state.patternNodeLinks.some(
+      (link) =>
+        link.patternId === pattern.id && link.nodeId === state.pendingLinkedNodeId,
+    )
+  ) {
+    state.patternNodeLinks = [
+      ...state.patternNodeLinks,
+      {
+        patternId: pattern.id,
+        nodeId: state.pendingLinkedNodeId,
+        role: "affected",
+      },
+    ];
+  }
 
-  const hasLink = state.patternNodeLinks.some(
-    (link) => link.patternId === pattern.id && link.nodeId === state.selectedNodeId,
-  );
+  if (
+    state.patternFilter !== "all" &&
+    state.patternFilter !== pattern.status
+  ) {
+    state.patternFilter = pattern.status;
+  }
 
-  state.patternNodeLinks = hasLink
-    ? state.patternNodeLinks.map((link) =>
-        link.patternId === pattern.id && link.nodeId === state.selectedNodeId
-          ? { ...link, role }
-          : link,
-      )
-    : [
-        ...state.patternNodeLinks,
-        {
-          patternId: pattern.id,
-          nodeId: state.selectedNodeId,
-          role,
-        },
-      ];
-
+  state.selectedPatternId = pattern.id;
   state.editingPatternId = pattern.id;
+  state.pendingLinkedNodeId = null;
   persistDiagnosticState(state);
-  renderSidebar();
+  renderAppUi();
+}
+
+function savePatternLinksFromForm(form: HTMLFormElement) {
+  const formData = new FormData(form);
+  const patternId = String(formData.get("pattern_id") || "").trim() as Pattern["id"];
+
+  if (!patternId) {
+    return;
+  }
+
+  const nextLinks: PatternNodeLink[] = [];
+
+  for (const nodeId of nodeOrder) {
+    const value = String(formData.get(`node_link_${nodeId}`) || "").trim();
+
+    if (!value) {
+      continue;
+    }
+
+    nextLinks.push({
+      patternId,
+      nodeId,
+      role: value as (typeof PATTERN_LINK_ROLES)[number],
+    });
+  }
+
+  state.patternNodeLinks = [
+    ...state.patternNodeLinks.filter((link) => link.patternId !== patternId),
+    ...nextLinks,
+  ];
+
+  const primarySelection = getPrimaryBottleneckForPattern(state, patternId);
+  const primaryStillLinked = primarySelection
+    ? nextLinks.some((link) => link.nodeId === primarySelection.nodeId)
+    : true;
+
+  if (!primaryStillLinked) {
+    state.bottleneckSelections = state.bottleneckSelections.filter(
+      (selection) => selection.patternId !== patternId,
+    );
+    state.focusCycles = state.focusCycles.filter((cycle) => cycle.patternId !== patternId);
+  }
+
+  persistDiagnosticState(state);
+  renderAppUi();
+}
+
+function saveCauseTreeFromForm(form: HTMLFormElement) {
+  const formData = new FormData(form);
+  const patternId = String(formData.get("pattern_id") || "").trim() as Pattern["id"];
+
+  if (!patternId) {
+    return;
+  }
+
+  const nextCauseTree: CauseTree = {
+    patternId,
+    symptom: String(formData.get("symptom") || "").trim(),
+    pattern: String(formData.get("pattern") || "").trim(),
+    mechanism: String(formData.get("mechanism") || "").trim(),
+    repeatedCause: String(formData.get("repeated_cause") || "").trim(),
+    root: String(formData.get("root") || "").trim(),
+    architecturalConclusion: String(
+      formData.get("architectural_conclusion") || "",
+    ).trim(),
+    test: String(formData.get("test") || "").trim(),
+  };
+
+  state.causeTrees = [
+    ...state.causeTrees.filter((item) => item.patternId !== patternId),
+    nextCauseTree,
+  ];
+
+  persistDiagnosticState(state);
+  renderAppUi();
+}
+
+function saveNodeMetaFromForm(form: HTMLFormElement) {
+  const formData = new FormData(form);
+  const nodeId = String(formData.get("node_id") || "").trim() as NodeId;
+
+  if (!nodeId) {
+    return;
+  }
+
+  const nextNodeMeta: NodeMeta = {
+    nodeId,
+    note: String(formData.get("note") || "").trim(),
+    updatedAt: getTodayStamp(),
+  };
+
+  state.nodeMeta = [
+    ...state.nodeMeta.filter((item) => item.nodeId !== nodeId),
+    nextNodeMeta,
+  ];
+
+  persistDiagnosticState(state);
+  renderAppUi();
 }
 
 function selectPrimaryBottleneck(patternId: Pattern["id"], nodeId: NodeId) {
@@ -659,7 +932,7 @@ function selectPrimaryBottleneck(patternId: Pattern["id"], nodeId: NodeId) {
     nextSelection,
   ];
   persistDiagnosticState(state);
-  renderSidebar();
+  renderAppUi();
 }
 
 function saveFocusCycleFromForm(form: HTMLFormElement) {
@@ -699,8 +972,10 @@ function saveFocusCycleFromForm(form: HTMLFormElement) {
     );
   state.focusCycles = [nextCycle, ...state.focusCycles];
 
+  state.viewMode = "activeCycle";
+  state.selectedPatternId = patternId;
   persistDiagnosticState(state);
-  renderSidebar();
+  renderAppUi();
 }
 
 function cycleMarker(id: NodeId) {
@@ -717,10 +992,7 @@ function setMarker(id: NodeId, nextState: MarkerState) {
   state.markers = { ...state.markers, [id]: nextState };
   persistMarkers(state.markers);
   syncNodeUi();
-
-  if (state.selectedNodeId === id) {
-    renderSidebar();
-  }
+  renderAppUi();
 }
 
 function syncNodeUi() {
@@ -750,19 +1022,66 @@ function syncNodeUi() {
 }
 
 function renderSidebar() {
-  if (!state.sidebarMode) {
+  if (state.sidebarMode !== "node" || !state.selectedNodeId) {
     refs.sidebar.classList.add("sidebar--hidden");
     refs.sidebarContent.innerHTML = "";
     return;
   }
 
   refs.sidebar.classList.remove("sidebar--hidden");
-  refs.sidebarContent.innerHTML =
-    state.sidebarMode === "patterns"
-      ? renderPatternsSidebar()
-      : state.selectedNodeId
-        ? renderSidebarInner(state.selectedNodeId, nodesData[state.selectedNodeId])
-        : "";
+  refs.sidebarContent.innerHTML = renderSidebarInner(
+    state.selectedNodeId,
+    nodesData[state.selectedNodeId],
+  );
+}
+
+function renderMainView() {
+  refs.mainView.innerHTML = (() => {
+    switch (state.viewMode) {
+      case "overview":
+        return renderOverviewView();
+      case "systemMap":
+        return renderSystemMapView();
+      case "patterns":
+        return renderPatternsView();
+      case "patternWorkspace":
+        return renderPatternWorkspaceView();
+      case "activeCycle":
+        return renderActiveCycleView();
+      default:
+        return "";
+    }
+  })();
+}
+
+function renderAppUi() {
+  renderMainView();
+  renderSidebar();
+  syncLayoutUi();
+  syncZoomUi();
+}
+
+function syncLayoutUi() {
+  const isMapView = state.viewMode === "systemMap";
+
+  refs.appLayout.classList.toggle("app-layout--map", isMapView);
+  refs.appLayout.classList.toggle("app-layout--focus", !isMapView);
+  refs.canvasRoot.classList.toggle("canvas--hidden", !isMapView);
+
+  syncTopbarButton("[data-open-overview]", state.viewMode === "overview");
+  syncTopbarButton("[data-open-system-map]", isMapView);
+  syncTopbarButton(
+    "[data-open-patterns]",
+    state.viewMode === "patterns" || state.viewMode === "patternWorkspace",
+  );
+  syncTopbarButton("[data-open-active-cycle]", state.viewMode === "activeCycle");
+}
+
+function syncTopbarButton(selector: string, isActive: boolean) {
+  for (const button of app.querySelectorAll<HTMLElement>(selector)) {
+    button.classList.toggle("topbar__button--active", isActive);
+    button.setAttribute("aria-pressed", String(isActive));
+  }
 }
 
 function getPatternRoles(nodeId: NodeId, patternId: Pattern["id"]) {
@@ -777,6 +1096,10 @@ function createPatternId() {
 
 function createFocusCycleId() {
   return `focus-cycle-${Date.now()}`;
+}
+
+function getTodayStamp() {
+  return new Date().toISOString().slice(0, 10);
 }
 
 function renderEntitySection(
@@ -807,19 +1130,18 @@ function renderEntitySection(
 
 function renderPatternCard(nodeId: NodeId, pattern: Pattern) {
   const roles = getPatternRoles(nodeId, pattern.id);
-  const isEditing = state.editingPatternId === pattern.id;
 
   return `
     <article class="entity-card entity-card--pattern">
       <div class="entity-card__header">
-        <p class="entity-card__eyebrow">Pattern</p>
+        <p class="entity-card__eyebrow">Пов’язаний патерн</p>
         <h4>${escapeHtml(pattern.title)}</h4>
       </div>
       <p class="entity-card__copy">${escapeHtml(pattern.rawDescription)}</p>
       <div class="entity-chip-row">
         <span class="entity-chip">${escapeHtml(breakStageLabels[pattern.breakStage])}</span>
         <span class="entity-chip">${escapeHtml(pattern.frequency)}</span>
-        <span class="entity-chip">${escapeHtml(pattern.status)}</span>
+        <span class="entity-chip">${escapeHtml(patternStatusLabels[pattern.status])}</span>
         ${roles
           .map((role) => `<span class="entity-chip entity-chip--subtle">${escapeHtml(role)}</span>`)
           .join("")}
@@ -840,14 +1162,7 @@ function renderPatternCard(nodeId: NodeId, pattern: Pattern) {
           class="mini-button"
           data-open-pattern-detail="${pattern.id}"
         >
-          Детально
-        </button>
-        <button
-          type="button"
-          class="mini-button ${isEditing ? "mini-button--active" : ""}"
-          data-edit-pattern="${pattern.id}"
-        >
-          ${isEditing ? "Редагується" : "Редагувати"}
+          Відкрити маршрут
         </button>
         <button
           type="button"
@@ -861,14 +1176,14 @@ function renderPatternCard(nodeId: NodeId, pattern: Pattern) {
   `;
 }
 
-function renderPatternEditor(nodeId: NodeId) {
-  const draft = getPatternEditorDraft(state, nodeId, state.editingPatternId);
+function renderPatternEditor() {
+  const draft = getPatternEditorDraft(state, state.editingPatternId);
   const isEditing = Boolean(draft.patternId);
 
   return `
     <section class="panel-section panel-section--accent">
       <div class="panel-section__split">
-        <h3>Pattern Engine V1</h3>
+        <h3>${isEditing ? "Опис патерну" : "Новий патерн"}</h3>
         <button
           type="button"
           class="mini-button"
@@ -882,7 +1197,7 @@ function renderPatternEditor(nodeId: NodeId) {
         <input type="hidden" name="pattern_id" value="${escapeHtml(draft.patternId)}" />
 
         <label class="field">
-          <span class="field__label">Title</span>
+          <span class="field__label">Назва патерну</span>
           <input
             class="field__input"
             type="text"
@@ -894,7 +1209,7 @@ function renderPatternEditor(nodeId: NodeId) {
         </label>
 
         <label class="field">
-          <span class="field__label">Description</span>
+          <span class="field__label">Що повторюється</span>
           <textarea
             class="field__input field__input--textarea"
             name="description"
@@ -905,7 +1220,7 @@ function renderPatternEditor(nodeId: NodeId) {
 
         <div class="field-grid">
           <label class="field">
-            <span class="field__label">Frequency</span>
+            <span class="field__label">Коли це повторюється</span>
             <input
               class="field__input"
               type="text"
@@ -916,7 +1231,7 @@ function renderPatternEditor(nodeId: NodeId) {
           </label>
 
           <label class="field">
-            <span class="field__label">Break Stage</span>
+            <span class="field__label">Де рветься цикл</span>
             <select class="field__input" name="break_stage">
               ${BREAK_STAGES.map((stage) => `
                 <option value="${stage}" ${draft.breakStage === stage ? "selected" : ""}>
@@ -928,7 +1243,7 @@ function renderPatternEditor(nodeId: NodeId) {
         </div>
 
         <label class="field">
-          <span class="field__label">Context</span>
+          <span class="field__label">Контекст</span>
           <input
             class="field__input"
             type="text"
@@ -939,7 +1254,7 @@ function renderPatternEditor(nodeId: NodeId) {
         </label>
 
         <label class="field">
-          <span class="field__label">Trigger</span>
+          <span class="field__label">Що запускає патерн</span>
           <input
             class="field__input"
             type="text"
@@ -949,29 +1264,27 @@ function renderPatternEditor(nodeId: NodeId) {
           />
         </label>
 
-        <div class="field-grid">
-          <label class="field">
-            <span class="field__label">Role For Current Node</span>
-            <select class="field__input" name="node_role">
-              ${PATTERN_LINK_ROLES.map((role) => `
-                <option value="${role}" ${draft.nodeRole === role ? "selected" : ""}>
-                  ${escapeHtml(patternRoleLabels[role])}
-                </option>
-              `).join("")}
-            </select>
-          </label>
+        <label class="field">
+          <span class="field__label">Статус</span>
+          <select class="field__input" name="status">
+            ${PATTERN_STATUSES.map((status) => `
+              <option value="${status}" ${draft.status === status ? "selected" : ""}>
+                ${escapeHtml(patternStatusLabels[status])}
+              </option>
+            `).join("")}
+          </select>
+        </label>
 
-          <label class="field">
-            <span class="field__label">Status</span>
-            <select class="field__input" name="status">
-              ${PATTERN_STATUSES.map((status) => `
-                <option value="${status}" ${draft.status === status ? "selected" : ""}>
-                  ${escapeHtml(status)}
-                </option>
-              `).join("")}
-            </select>
-          </label>
-        </div>
+        ${
+          state.pendingLinkedNodeId
+            ? `
+              <div class="panel-note">
+                Після збереження патерн буде одразу прив’язаний до вузла
+                <strong>${escapeHtml(nodesData[state.pendingLinkedNodeId].title)}</strong>.
+              </div>
+            `
+            : ""
+        }
 
         <div class="editor-form__actions">
           <button type="submit" class="primary-button">
@@ -983,21 +1296,170 @@ function renderPatternEditor(nodeId: NodeId) {
   `;
 }
 
+function renderPatternLinksEditor(pattern: Pattern | null) {
+  if (!pattern) {
+    return renderEntitySection(
+      "Крок 2. Прив’язати вузли",
+      [],
+      "Спочатку збережи патерн, щоб прив’язати його до карти системи.",
+    );
+  }
+
+  return `
+    <section class="panel-section">
+      <div class="panel-section__split">
+        <h3>Крок 2. Прив’язати вузли</h3>
+        <span class="section-hint">Які вузли реально беруть участь у цьому збої</span>
+      </div>
+      <form class="editor-form" data-pattern-links-form>
+        <input type="hidden" name="pattern_id" value="${escapeHtml(pattern.id)}" />
+        <div class="link-grid">
+          ${nodeOrder
+            .map((nodeId) => {
+              const selectedRole = getPatternLinkRole(state, pattern.id, nodeId) ?? "";
+
+              return `
+                <label class="link-card">
+                  <span class="link-card__title">${escapeHtml(nodesData[nodeId].title)}</span>
+                  <span class="link-card__copy">${escapeHtml(nodesData[nodeId].description)}</span>
+                  <select class="field__input" name="node_link_${nodeId}">
+                    <option value="">Не прив’язано</option>
+                    ${PATTERN_LINK_ROLES.map(
+                      (role) => `
+                        <option value="${role}" ${selectedRole === role ? "selected" : ""}>
+                          ${escapeHtml(patternRoleLabels[role])}
+                        </option>
+                      `,
+                    ).join("")}
+                  </select>
+                </label>
+              `;
+            })
+            .join("")}
+        </div>
+        <div class="editor-form__actions">
+          <button type="submit" class="primary-button">
+            Зберегти прив’язки
+          </button>
+        </div>
+      </form>
+    </section>
+  `;
+}
+
+function renderCauseTreeEditor(pattern: Pattern | null) {
+  if (!pattern) {
+    return renderEntitySection(
+      "Крок 3. Ланцюг причин",
+      [],
+      "Спочатку створи або відкрий патерн.",
+    );
+  }
+
+  const linkedNodes = getLinkedNodesForPattern(state, pattern.id);
+
+  if (linkedNodes.length === 0) {
+    return renderEntitySection(
+      "Крок 3. Ланцюг причин",
+      [],
+      "Спочатку прив’яжи патерн до вузлів. Інакше ланцюг причин буде відірваний від карти.",
+    );
+  }
+
+  const draft = getCauseTreeDraft(state, pattern.id);
+
+  return `
+    <section class="panel-section">
+      <div class="panel-section__split">
+        <h3>Крок 3. Ланцюг причин</h3>
+        <span class="section-hint">Дійти не до інсайту, а до перевірки</span>
+      </div>
+      <form class="editor-form" data-cause-tree-form>
+        <input type="hidden" name="pattern_id" value="${escapeHtml(pattern.id)}" />
+
+        <label class="field">
+          <span class="field__label">Симптом</span>
+          <textarea class="field__input field__input--textarea" name="symptom">${escapeHtml(draft.symptom)}</textarea>
+        </label>
+
+        <label class="field">
+          <span class="field__label">Як саме повторюється патерн</span>
+          <textarea class="field__input field__input--textarea" name="pattern">${escapeHtml(draft.pattern)}</textarea>
+        </label>
+
+        <label class="field">
+          <span class="field__label">Механізм</span>
+          <textarea class="field__input field__input--textarea" name="mechanism">${escapeHtml(draft.mechanism)}</textarea>
+        </label>
+
+        <label class="field">
+          <span class="field__label">Повторювана причина</span>
+          <textarea class="field__input field__input--textarea" name="repeated_cause">${escapeHtml(draft.repeatedCause)}</textarea>
+        </label>
+
+        <label class="field">
+          <span class="field__label">Корінь</span>
+          <textarea class="field__input field__input--textarea" name="root">${escapeHtml(draft.root)}</textarea>
+        </label>
+
+        <label class="field">
+          <span class="field__label">Архітектурний висновок</span>
+          <textarea class="field__input field__input--textarea" name="architectural_conclusion">${escapeHtml(
+            draft.architecturalConclusion,
+          )}</textarea>
+        </label>
+
+        <label class="field">
+          <span class="field__label">Перевірка</span>
+          <textarea class="field__input field__input--textarea" name="test">${escapeHtml(draft.test)}</textarea>
+        </label>
+
+        <div class="editor-form__actions">
+          <button type="submit" class="primary-button">
+            Зберегти ланцюг причин
+          </button>
+        </div>
+      </form>
+    </section>
+  `;
+}
+
 function renderPrimaryBottleneckSection(activePattern: Pattern | null) {
   if (!activePattern) {
     return renderEntitySection(
-      "Primary Bottleneck",
+      "Крок 4. Що стримує систему найбільше",
       [],
       "Спочатку обери патерн, для якого треба стиснути проблему до одного вузла.",
     );
   }
 
-  const selection = getPrimaryBottleneckForPattern(state, activePattern.id);
   const linkedNodes = getLinkedNodesForPattern(state, activePattern.id);
+  const causeTree = getCauseTreeForPattern(state, activePattern.id);
+
+  if (linkedNodes.length === 0) {
+    return renderEntitySection(
+      "Крок 4. Що стримує систему найбільше",
+      [],
+      "Спочатку прив’яжи вузли до патерну.",
+    );
+  }
+
+  if (!isCauseTreeComplete(causeTree)) {
+    return renderEntitySection(
+      "Крок 4. Що стримує систему найбільше",
+      [],
+      "Спочатку заповни дерево причин. Інакше вибір головного обмеження буде довільним.",
+    );
+  }
+
+  const selection = getPrimaryBottleneckForPattern(state, activePattern.id);
 
   return `
     <section class="panel-section">
-      <h3>Primary Bottleneck</h3>
+      <div class="panel-section__split">
+        <h3>Крок 4. Що стримує систему найбільше</h3>
+        <span class="section-hint">Обери один вузол, через який збій зараз реально тримається</span>
+      </div>
       <div class="bottleneck-selector">
         ${linkedNodes
           .map(
@@ -1021,13 +1483,13 @@ function renderPrimaryBottleneckSection(activePattern: Pattern | null) {
         selection
           ? `
             <div class="panel-note">
-              Головний вузол для поточного патерну: <strong>${escapeHtml(
+              У фокусі зараз вузол: <strong>${escapeHtml(
                 nodesData[selection.nodeId].title,
               )}</strong>
             </div>
           `
           : `
-            <div class="panel-empty">Ще не вибрано primary bottleneck.</div>
+            <div class="panel-empty">Ще не вибрано вузол, який стримує систему найбільше.</div>
           `
       }
     </section>
@@ -1037,7 +1499,7 @@ function renderPrimaryBottleneckSection(activePattern: Pattern | null) {
 function renderFocusCycleEditor(activePattern: Pattern | null) {
   if (!activePattern) {
     return renderEntitySection(
-      "Focus Cycle V1",
+      "Крок 5. Найближча перевірка",
       [],
       "Спочатку обери патерн для створення активного циклу.",
     );
@@ -1047,9 +1509,9 @@ function renderFocusCycleEditor(activePattern: Pattern | null) {
 
   if (!selection) {
     return renderEntitySection(
-      "Focus Cycle V1",
+      "Крок 5. Найближча перевірка",
       [],
-      "Спочатку вибери primary bottleneck для цього патерну.",
+      "Спочатку вибери вузол, який стримує систему найбільше для цього патерну.",
     );
   }
 
@@ -1059,51 +1521,54 @@ function renderFocusCycleEditor(activePattern: Pattern | null) {
 
   return `
     <section class="panel-section">
-      <h3>Focus Cycle V1</h3>
+      <div class="panel-section__split">
+        <h3>Крок 5. Найближча перевірка</h3>
+        <span class="section-hint">Одна сильна гіпотеза і одна чітка дія</span>
+      </div>
       <form class="editor-form" data-focus-cycle-form>
         <input type="hidden" name="cycle_id" value="${escapeHtml(cycle?.id ?? "")}" />
         <input type="hidden" name="pattern_id" value="${escapeHtml(activePattern.id)}" />
         <input type="hidden" name="primary_bottleneck_node_id" value="${escapeHtml(selection.nodeId)}" />
 
         <div class="panel-note">
-          Активний bottleneck: <strong>${escapeHtml(nodesData[selection.nodeId].title)}</strong>
+          У центрі перевірки зараз: <strong>${escapeHtml(nodesData[selection.nodeId].title)}</strong>
         </div>
 
         <label class="field">
-          <span class="field__label">Hypothesis</span>
+          <span class="field__label">Гіпотеза</span>
           <textarea class="field__input field__input--textarea" name="hypothesis">${escapeHtml(cycle?.hypothesis ?? "")}</textarea>
         </label>
 
         <label class="field">
-          <span class="field__label">Intervention</span>
+          <span class="field__label">Інтервенція</span>
           <textarea class="field__input field__input--textarea" name="intervention">${escapeHtml(cycle?.intervention ?? "")}</textarea>
         </label>
 
         <label class="field">
-          <span class="field__label">Success Signals</span>
+          <span class="field__label">Сигнали прогресу</span>
           <textarea class="field__input field__input--textarea" name="success_signals">${escapeHtml(signals)}</textarea>
         </label>
 
         <div class="field-grid">
           <label class="field">
-            <span class="field__label">Start Date</span>
+            <span class="field__label">Дата старту</span>
             <input class="field__input" type="date" name="start_date" value="${escapeHtml(cycleStartDate)}" />
           </label>
           <label class="field">
-            <span class="field__label">Review Date</span>
+            <span class="field__label">Дата перегляду</span>
             <input class="field__input" type="date" name="review_date" value="${escapeHtml(cycle?.reviewDate ?? "")}" />
           </label>
         </div>
 
         <div class="field-grid">
           <label class="field">
-            <span class="field__label">Status</span>
+            <span class="field__label">Статус циклу</span>
             <select class="field__input" name="status">
               ${FOCUS_CYCLE_STATUSES
                 .map(
                   (status) => `
                     <option value="${status}" ${(cycle?.status ?? "active") === status ? "selected" : ""}>
-                      ${escapeHtml(status)}
+                      ${escapeHtml(focusCycleStatusLabels[status])}
                     </option>
                   `,
                 )
@@ -1114,7 +1579,7 @@ function renderFocusCycleEditor(activePattern: Pattern | null) {
 
         <div class="editor-form__actions">
           <button type="submit" class="primary-button">
-            ${cycle ? "Оновити цикл" : "Створити focus cycle"}
+            ${cycle ? "Оновити цикл" : "Запустити цикл"}
           </button>
         </div>
       </form>
@@ -1128,29 +1593,30 @@ function getFilteredPatterns() {
     : state.patterns.filter((pattern) => pattern.status === state.patternFilter);
 }
 
-function renderPatternListCard(pattern: Pattern) {
+function renderPatternListCard(pattern: Pattern, actionLabel = "Відкрити") {
   const linkedNodes = getLinkedNodesForPattern(state, pattern.id);
-  const isSelected = state.selectedPatternId === pattern.id;
+  const nextStep = getWorkflowStepForPattern(state, pattern.id);
 
   return `
-    <article class="entity-card entity-card--pattern-list ${isSelected ? "entity-card--selected" : ""}">
+    <article class="entity-card entity-card--pattern-list">
       <div class="entity-card__header">
-        <p class="entity-card__eyebrow">Pattern</p>
+        <p class="entity-card__eyebrow">Патерн</p>
         <h4>${escapeHtml(pattern.title)}</h4>
       </div>
       <p class="entity-card__copy">${escapeHtml(pattern.rawDescription)}</p>
       <div class="entity-chip-row">
-        <span class="entity-chip">${escapeHtml(pattern.status)}</span>
+        <span class="entity-chip">${escapeHtml(patternStatusLabels[pattern.status])}</span>
         <span class="entity-chip">${escapeHtml(breakStageLabels[pattern.breakStage])}</span>
-        <span class="entity-chip entity-chip--subtle">${linkedNodes.length} nodes</span>
+        <span class="entity-chip entity-chip--subtle">${linkedNodes.length} вузлів</span>
+        <span class="entity-chip entity-chip--subtle">Далі: ${escapeHtml(workflowStepLabels[nextStep])}</span>
       </div>
       <div class="entity-actions">
         <button
           type="button"
-          class="mini-button ${isSelected ? "mini-button--active" : ""}"
-          data-select-pattern="${pattern.id}"
+          class="mini-button"
+          data-open-pattern-detail="${pattern.id}"
         >
-          ${isSelected ? "Відкрито" : "Відкрити"}
+          ${escapeHtml(actionLabel)}
         </button>
       </div>
     </article>
@@ -1161,50 +1627,135 @@ function renderFocusCycleSummary(cycle: FocusCycle) {
   return `
     <article class="entity-card entity-card--focus">
       <div class="entity-card__header">
-        <p class="entity-card__eyebrow">Focus Cycle</p>
-        <h4>${escapeHtml(cycle.status)}</h4>
+        <p class="entity-card__eyebrow">Активний цикл</p>
+        <h4>${escapeHtml(focusCycleStatusLabels[cycle.status])}</h4>
       </div>
       <dl class="entity-meta entity-meta--compact">
-        <div><dt>Start</dt><dd>${escapeHtml(cycle.startDate || "—")}</dd></div>
-        <div><dt>Review</dt><dd>${escapeHtml(cycle.reviewDate || "—")}</dd></div>
-        <div><dt>Bottleneck</dt><dd>${escapeHtml(nodesData[cycle.primaryBottleneckNodeId].title)}</dd></div>
-        <div><dt>Hypothesis</dt><dd>${escapeHtml(cycle.hypothesis || "—")}</dd></div>
+        <div><dt>Старт</dt><dd>${escapeHtml(cycle.startDate || "—")}</dd></div>
+        <div><dt>Перегляд</dt><dd>${escapeHtml(cycle.reviewDate || "—")}</dd></div>
+        <div><dt>Точка стримування</dt><dd>${escapeHtml(nodesData[cycle.primaryBottleneckNodeId].title)}</dd></div>
+        <div><dt>Гіпотеза</dt><dd>${escapeHtml(cycle.hypothesis || "—")}</dd></div>
       </dl>
     </article>
   `;
 }
 
-function renderPatternDetail(pattern: Pattern) {
+function getRiskNodeIds() {
+  return nodeOrder.filter((nodeId) => {
+    const markerState = state.markers[nodeId] ?? "UNKNOWN";
+    return markerState === "RISK" || markerState === "BOTTLENECK";
+  });
+}
+
+function getCompletedStepCount(pattern: Pattern) {
   const linkedNodes = getLinkedNodesForPattern(state, pattern.id);
+  const causeTree = getCauseTreeForPattern(state, pattern.id);
   const bottleneck = getPrimaryBottleneckForPattern(state, pattern.id);
   const cycle = getActiveFocusCycleForPattern(state, pattern.id);
 
-  return `
-    <section class="panel-section panel-section--accent">
-      <div class="panel-section__split">
-        <h3>Pattern Detail</h3>
-        <span class="pattern-detail__status">${escapeHtml(pattern.status)}</span>
-      </div>
+  return (
+    1 +
+    (linkedNodes.length > 0 ? 1 : 0) +
+    (isCauseTreeComplete(causeTree) ? 1 : 0) +
+    (bottleneck ? 1 : 0) +
+    (cycle ? 1 : 0)
+  );
+}
 
-      <article class="entity-card entity-card--pattern">
-        <div class="entity-card__header">
-          <p class="entity-card__eyebrow">Selected Pattern</p>
-          <h4>${escapeHtml(pattern.title)}</h4>
+function renderOverviewScoreGrid() {
+  const activeCycle = getActiveFocusCycle(state);
+  const inProgressPatterns = state.patterns.filter(
+    (pattern) => getWorkflowStepForPattern(state, pattern.id) !== "cycle",
+  );
+  const riskNodeIds = getRiskNodeIds();
+
+  return `
+    <section class="panel-section">
+      <h3>Операційний стан</h3>
+      <div class="score-grid">
+        <div class="score-grid__total">
+          <span>Патерни</span>
+          <strong>${state.patterns.length}</strong>
         </div>
-        <p class="entity-card__copy">${escapeHtml(pattern.rawDescription)}</p>
-        <div class="entity-chip-row">
-          <span class="entity-chip">${escapeHtml(breakStageLabels[pattern.breakStage])}</span>
-          <span class="entity-chip">${escapeHtml(pattern.frequency)}</span>
+        <div>
+          <span>Незавершені</span>
+          <strong>${inProgressPatterns.length}</strong>
         </div>
-        <dl class="entity-meta">
-          <div><dt>Trigger</dt><dd>${escapeHtml(pattern.trigger)}</dd></div>
-          <div><dt>Context</dt><dd>${escapeHtml(pattern.context)}</dd></div>
-          <div><dt>Created</dt><dd>${escapeHtml(pattern.createdAt)}</dd></div>
-        </dl>
-      </article>
+        <div>
+          <span>Ризикові вузли</span>
+          <strong>${riskNodeIds.length}</strong>
+        </div>
+        <div>
+          <span>Активний цикл</span>
+          <strong>${activeCycle ? "1" : "0"}</strong>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+function renderPatternWorkspaceRail(pattern: Pattern) {
+  const linkedNodes = getLinkedNodesForPattern(state, pattern.id);
+  const causeTree = getCauseTreeForPattern(state, pattern.id);
+  const bottleneck = getPrimaryBottleneckForPattern(state, pattern.id);
+  const cycle = getActiveFocusCycleForPattern(state, pattern.id);
+  const completedSteps = getCompletedStepCount(pattern);
+
+  return `
+    <div class="workspace-rail">
+      <section class="panel-section">
+        <h3>Швидкі дії</h3>
+        <div class="entity-actions">
+          <button type="button" class="mini-button" data-open-patterns>Усі патерни</button>
+          <button type="button" class="mini-button" data-open-system-map>Карта системи</button>
+          ${
+            cycle
+              ? '<button type="button" class="mini-button" data-open-active-cycle>Поточний цикл</button>'
+              : ""
+          }
+        </div>
+      </section>
+
+      <section class="panel-section panel-section--accent">
+        <h3>Коротко</h3>
+        <article class="entity-card entity-card--diagnostic">
+          <div class="entity-card__header">
+            <p class="entity-card__eyebrow">Патерн</p>
+            <h4>${escapeHtml(pattern.title)}</h4>
+          </div>
+          <p class="entity-card__copy">${escapeHtml(pattern.rawDescription)}</p>
+          <div class="entity-chip-row">
+            <span class="entity-chip">${escapeHtml(patternStatusLabels[pattern.status])}</span>
+            <span class="entity-chip">${escapeHtml(breakStageLabels[pattern.breakStage])}</span>
+            <span class="entity-chip entity-chip--subtle">${completedSteps}/5 кроків</span>
+          </div>
+        </article>
+      </section>
+
+      <section class="panel-section">
+        <h3>Швидкі показники</h3>
+        <div class="score-grid">
+          <div>
+            <span>Вузлів</span>
+            <strong>${linkedNodes.length}</strong>
+          </div>
+          <div>
+            <span>Ланцюг причин</span>
+            <strong>${isCauseTreeComplete(causeTree) ? "зібрано" : "ще ні"}</strong>
+          </div>
+          <div>
+            <span>Точка стримування</span>
+            <strong>${bottleneck ? "обрана" : "ще ні"}</strong>
+          </div>
+          <div>
+            <span>Цикл</span>
+            <strong>${cycle ? focusCycleStatusLabels[cycle.status] : "не створено"}</strong>
+          </div>
+        </div>
+      </section>
 
       ${renderEntitySection(
-        "Linked Nodes",
+        "Пов’язані вузли",
         linkedNodes.map(
           (link) => `
             <button
@@ -1222,66 +1773,412 @@ function renderPatternDetail(pattern: Pattern) {
 
       ${
         bottleneck
-          ? `
-            <section class="panel-section">
-              <h3>Primary Bottleneck</h3>
-              <div class="panel-note">
-                <strong>${escapeHtml(nodesData[bottleneck.nodeId].title)}</strong>
-              </div>
-            </section>
-          `
+          ? renderEntitySection(
+              "Що стримує систему найбільше",
+              [
+                `
+                  <article class="entity-card">
+                    <p class="entity-card__copy">
+                      <strong>${escapeHtml(nodesData[bottleneck.nodeId].title)}</strong>
+                    </p>
+                  </article>
+                `,
+              ],
+              "",
+            )
           : renderEntitySection(
-              "Primary Bottleneck",
+              "Що стримує систему найбільше",
               [],
-              "Для цього патерну ще не вибрано primary bottleneck.",
+              "Ще не вибрано вузол, який стримує систему найбільше.",
             )
       }
 
       ${
         cycle
-          ? renderEntitySection("Active Cycle", [renderFocusCycleSummary(cycle)], "")
+          ? renderEntitySection("Поточний цикл", [renderFocusCycleSummary(cycle)], "")
           : renderEntitySection(
-              "Active Cycle",
+              "Поточний цикл",
               [],
-              "Для цього патерну ще не створено focus cycle.",
+              "Цикл перевірки ще не створено.",
             )
       }
+
+      ${
+        isCauseTreeComplete(causeTree)
+          ? renderEntitySection(
+              "Ланцюг причин",
+              [
+                `
+                  <article class="entity-card">
+                    <dl class="entity-meta entity-meta--compact">
+                      <div><dt>Механізм</dt><dd>${escapeHtml(causeTree?.mechanism ?? "—")}</dd></div>
+                      <div><dt>Корінь</dt><dd>${escapeHtml(causeTree?.root ?? "—")}</dd></div>
+                    </dl>
+                  </article>
+                `,
+              ],
+              "",
+            )
+          : ""
+      }
+    </div>
+  `;
+}
+
+function renderOverviewView() {
+  const activeCycle = getActiveFocusCycle(state);
+  const activePattern = activeCycle
+    ? findPatternById(state, activeCycle.patternId)
+    : null;
+  const nextPattern =
+    state.patterns.find(
+      (pattern) => getWorkflowStepForPattern(state, pattern.id) !== "cycle",
+    ) ?? state.patterns[0] ?? null;
+  const riskNodes = getRiskNodeIds();
+
+  return `
+    <div class="main-view__header">
+      <p class="main-view__eyebrow">Операційний огляд</p>
+      <h1>Де ти зараз у маршруті</h1>
+      <p class="main-view__lead">
+        Kairos має починатися не з карти, а з ясності: що зараз у фокусі, що незавершено і який наступний крок.
+      </p>
+    </div>
+
+    <div class="main-view__body">
+      ${renderOverviewScoreGrid()}
+
+      <section class="panel-section panel-section--accent">
+        <div class="panel-section__split">
+          <h3>Наступна дія</h3>
+          ${
+            activeCycle
+              ? `<button type="button" class="mini-button" data-open-active-cycle>Відкрити цикл</button>`
+              : nextPattern
+                ? `<button type="button" class="mini-button" data-open-pattern-detail="${nextPattern.id}">Продовжити патерн</button>`
+                : `<button type="button" class="mini-button" data-add-pattern>Створити патерн</button>`
+          }
+        </div>
+        <div class="panel-note">
+          ${
+            activeCycle
+              ? "У тебе вже є активний цикл. Головне зараз не розмазати фокус і тримати одну сильну гіпотезу."
+              : nextPattern
+                ? `Незавершений маршрут зараз у патерні «${escapeHtml(nextPattern.title)}».`
+                : "Ще немає робочого патерну. Почни з опису повторюваного збою, а не з карти загалом."
+          }
+        </div>
+      </section>
+
+      ${
+        activeCycle && activePattern
+          ? renderEntitySection("У фокусі зараз", [renderFocusCycleSummary(activeCycle)], "")
+          : renderEntitySection(
+              "Активний цикл",
+              [],
+              "Поки немає активного циклу перевірки.",
+            )
+      }
+
+      ${renderEntitySection(
+        "Останні патерни",
+        state.patterns
+          .slice(0, 3)
+          .map((pattern) => renderPatternListCard(pattern, "Продовжити")),
+        "Поки немає патернів.",
+      )}
+
+      ${renderEntitySection(
+        "Ризикові вузли",
+        riskNodes.map(
+          (nodeId) => `
+            <button type="button" class="detail-link-button" data-open-linked-node="${nodeId}">
+              <span>${escapeHtml(nodesData[nodeId].title)}</span>
+              <small>${escapeHtml(markerStyles[state.markers[nodeId] ?? "UNKNOWN"].label)}</small>
+            </button>
+          `,
+        ),
+        "Поки немає вузлів із явним ризиком або статусом критичного стримування.",
+      )}
+    </div>
+  `;
+}
+
+function renderSystemMapView() {
+  const activeCycle = getActiveFocusCycle(state);
+  const activePattern = activeCycle
+    ? findPatternById(state, activeCycle.patternId)
+    : null;
+
+  return `
+    <div class="main-view__header">
+      <p class="main-view__eyebrow">Карта системи</p>
+      <h1>Карта системи</h1>
+      <p class="main-view__lead">
+        Карта потрібна для локалізації збою і швидкого переходу до потрібного вузла. Сам розбір патерну відбувається в окремому робочому просторі.
+      </p>
+    </div>
+
+    <div class="main-view__body">
+      <section class="panel-section panel-section--accent">
+        <div class="panel-section__split">
+          <h3>Що робити на карті</h3>
+          <button type="button" class="mini-button" data-add-pattern>
+            Новий патерн
+          </button>
+        </div>
+        <div class="panel-note">
+          Натисни вузол, щоб відкрити інспектор. Якщо бачиш повторюваний збій, запускай патерн і переходь у робочий простір.
+        </div>
+      </section>
+
+      ${
+        activePattern
+          ? renderEntitySection(
+              "Поточний фокус",
+              [
+                `
+                  <article class="entity-card">
+                    <div class="entity-card__header">
+                      <p class="entity-card__eyebrow">Активний патерн</p>
+                      <h4>${escapeHtml(activePattern.title)}</h4>
+                    </div>
+                    <p class="entity-card__copy">${escapeHtml(activePattern.rawDescription)}</p>
+                    <div class="entity-actions">
+                      <button type="button" class="mini-button" data-open-pattern-detail="${activePattern.id}">
+                        Відкрити розбір
+                      </button>
+                    </div>
+                  </article>
+                `,
+              ],
+              "",
+            )
+          : renderEntitySection(
+              "Поточний фокус",
+              [],
+              "Поки немає активного патерну. Карта стане корисною після першого описаного збою.",
+            )
+      }
+    </div>
+  `;
+}
+
+function renderActiveCycleView() {
+  const cycle = getActiveFocusCycle(state);
+  const pattern = cycle ? findPatternById(state, cycle.patternId) : null;
+
+  return `
+    <div class="main-view__header">
+      <div>
+        <p class="main-view__eyebrow">Фокус зараз</p>
+        <h1>Активний цикл</h1>
+        <p class="main-view__lead">
+          Окремий режим концентрації: один патерн, один вузол у фокусі, одна перевірка.
+        </p>
+      </div>
+    </div>
+
+    <div class="main-view__body">
+      ${
+        cycle && pattern
+          ? `
+            <section class="panel-section panel-section--accent">
+              <div class="panel-section__split">
+                <h3>Поточний фокус</h3>
+                <button
+                    type="button"
+                    class="mini-button"
+                    data-open-pattern-detail="${pattern.id}"
+                  >
+                    Відкрити розбір
+                  </button>
+                </div>
+                ${renderFocusCycleSummary(cycle)}
+            </section>
+
+            <section class="panel-section">
+              <h3>Пов’язаний патерн</h3>
+              <article class="entity-card">
+                <div class="entity-card__header">
+                  <p class="entity-card__eyebrow">Патерн</p>
+                  <h4>${escapeHtml(pattern.title)}</h4>
+                </div>
+                <p class="entity-card__copy">${escapeHtml(pattern.rawDescription)}</p>
+                <div class="entity-chip-row">
+                  <span class="entity-chip">${escapeHtml(breakStageLabels[pattern.breakStage])}</span>
+                  <span class="entity-chip entity-chip--subtle">${escapeHtml(
+                    patternStatusLabels[pattern.status],
+                  )}</span>
+                </div>
+              </article>
+            </section>
+          `
+          : `
+            ${renderEntitySection(
+              "Активний цикл",
+              [],
+              "Поки немає активного циклу. Створи його в розборі патерну після вибору вузла, який стримує систему найбільше.",
+              "accent",
+            )}
+          `
+      }
+    </div>
+  `;
+}
+
+function renderWorkflowStepper(pattern: Pattern) {
+  const activeStep = getWorkflowStepForPattern(state, pattern.id);
+  const activeIndex = WORKFLOW_STEPS.indexOf(activeStep);
+
+  return `
+    <section class="panel-section">
+      <h3>Маршрут діагностики</h3>
+      <ol class="workflow-stepper">
+        ${WORKFLOW_STEPS.map((step, index) => `
+          <li
+            class="workflow-stepper__item ${
+              index < activeIndex
+                ? "workflow-stepper__item--done"
+                : index === activeIndex
+                  ? "workflow-stepper__item--active"
+                  : ""
+            }"
+          >
+            <span class="workflow-stepper__index">${index + 1}</span>
+            <span>${escapeHtml(workflowStepLabels[step])}</span>
+          </li>
+        `).join("")}
+      </ol>
+      <div class="panel-note">
+        Наступний крок: <strong>${escapeHtml(workflowStepLabels[activeStep])}</strong>
+      </div>
     </section>
   `;
 }
 
-function renderPatternsSidebar() {
-  const filteredPatterns = getFilteredPatterns();
-  const selectedPattern =
-    findPatternById(state, state.selectedPatternId) ?? filteredPatterns[0] ?? null;
+function renderPatternDetail(pattern: Pattern) {
+  return `
+    <div class="workspace-grid">
+      <div class="workspace-main">
+        <section class="panel-section panel-section--accent">
+          <div class="panel-section__split">
+            <h3>Розбір патерну</h3>
+            <span class="pattern-detail__status">${escapeHtml(patternStatusLabels[pattern.status])}</span>
+          </div>
+
+          <article class="entity-card entity-card--pattern">
+            <div class="entity-card__header">
+              <p class="entity-card__eyebrow">Поточний патерн</p>
+              <h4>${escapeHtml(pattern.title)}</h4>
+            </div>
+            <p class="entity-card__copy">${escapeHtml(pattern.rawDescription)}</p>
+            <div class="entity-chip-row">
+              <span class="entity-chip">${escapeHtml(breakStageLabels[pattern.breakStage])}</span>
+              <span class="entity-chip">${escapeHtml(pattern.frequency)}</span>
+            </div>
+            <dl class="entity-meta">
+              <div><dt>Тригер</dt><dd>${escapeHtml(pattern.trigger)}</dd></div>
+              <div><dt>Контекст</dt><dd>${escapeHtml(pattern.context)}</dd></div>
+              <div><dt>Створено</dt><dd>${escapeHtml(pattern.createdAt)}</dd></div>
+            </dl>
+          </article>
+        </section>
+
+        ${renderWorkflowStepper(pattern)}
+
+        ${renderPatternEditor()}
+
+        ${renderPatternLinksEditor(pattern)}
+
+        ${renderCauseTreeEditor(pattern)}
+
+        ${renderPrimaryBottleneckSection(pattern)}
+
+        ${renderFocusCycleEditor(pattern)}
+      </div>
+
+      ${renderPatternWorkspaceRail(pattern)}
+    </div>
+  `;
+}
+
+function renderPatternWorkspaceView() {
+  const selectedPattern = findPatternById(state, state.selectedPatternId);
 
   return `
-    <div class="sidebar__header">
-      <div>
-        <p class="sidebar__eyebrow">V1 Diagnostics</p>
-        <h2>Patterns</h2>
-      </div>
-      <button
-        type="button"
-        class="icon-button"
-        data-close-sidebar
-        aria-label="Закрити бічну панель"
-      >
-        ${renderIcon("x", "icon-button__icon")}
-      </button>
+    <div class="main-view__header">
+      <p class="main-view__eyebrow">Робочий простір патерну</p>
+      <h1>${selectedPattern ? escapeHtml(selectedPattern.title) : "Новий патерн"}</h1>
+      <p class="main-view__lead">
+        Тут відбувається основна робота: опис збою, прив’язка до вузлів, збирання ланцюга причин і підготовка найближчої перевірки.
+      </p>
     </div>
 
-    <div class="sidebar__body">
+    <div class="main-view__body">
+      ${
+        selectedPattern
+          ? renderPatternDetail(selectedPattern)
+          : renderPatternEditor()
+      }
+    </div>
+  `;
+}
+
+function renderPatternsView() {
+  const filteredPatterns = getFilteredPatterns();
+  const activePatterns = state.patterns.filter((pattern) => pattern.status === "active");
+  const draftPatterns = state.patterns.filter((pattern) => pattern.status === "draft");
+
+  return `
+    <div class="main-view__header">
+      <div>
+        <p class="main-view__eyebrow">Список патернів</p>
+        <h1>Патерни</h1>
+        <p class="main-view__lead">
+          Одиниця роботи в Kairos — не “я загалом”, а повторюваний збій. Тут список усіх маршрутів, які вже описані.
+        </p>
+      </div>
+    </div>
+
+    <div class="main-view__body">
       <section class="panel-section">
-        <h3>Фільтр</h3>
+        <h3>Що є в системі</h3>
+        <div class="score-grid">
+          <div class="score-grid__total">
+            <span>Усього патернів</span>
+            <strong>${state.patterns.length}</strong>
+          </div>
+          <div>
+            <span>Активні</span>
+            <strong>${activePatterns.length}</strong>
+          </div>
+          <div>
+            <span>Чернетки</span>
+            <strong>${draftPatterns.length}</strong>
+          </div>
+          <div>
+            <span>Показано</span>
+            <strong>${filteredPatterns.length}</strong>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <div class="panel-section__split">
+          <h3>Список патернів</h3>
+          <button type="button" class="mini-button" data-add-pattern>
+            Новий патерн
+          </button>
+        </div>
         <label class="field">
-          <span class="field__label">Pattern Status</span>
+          <span class="field__label">Показувати</span>
           <select class="field__input" data-pattern-filter>
-            <option value="all" ${state.patternFilter === "all" ? "selected" : ""}>all</option>
+            <option value="all" ${state.patternFilter === "all" ? "selected" : ""}>Усі</option>
             ${PATTERN_STATUSES.map(
               (status) => `
                 <option value="${status}" ${state.patternFilter === status ? "selected" : ""}>
-                  ${escapeHtml(status)}
+                  ${escapeHtml(patternStatusLabels[status])}
                 </option>
               `,
             ).join("")}
@@ -1289,20 +2186,9 @@ function renderPatternsSidebar() {
         </label>
       </section>
 
-      ${
-        selectedPattern
-          ? renderPatternDetail(selectedPattern)
-          : renderEntitySection(
-              "Pattern Detail",
-              [],
-              "Ще немає патернів, які відповідають поточному фільтру.",
-              "accent",
-            )
-      }
-
       ${renderEntitySection(
-        "Pattern List",
-        filteredPatterns.map((pattern) => renderPatternListCard(pattern)),
+        "Усі патерни",
+        filteredPatterns.map((pattern) => renderPatternListCard(pattern, "Відкрити розбір")),
         "Список патернів поки порожній.",
       )}
     </div>
@@ -1314,16 +2200,15 @@ function renderSidebarInner(
   selectedData: (typeof nodesData)[NodeId],
 ) {
   const linkedPatterns = getPatternsForNode(state, nodeId);
-  const activePattern = getActivePatternForNode(
-    state,
-    nodeId,
-    state.editingPatternId,
-  );
+  const nodeMeta = getNodeMeta(state, nodeId);
+  const marker = markerStyles[state.markers[nodeId] ?? "UNKNOWN"];
+  const activePattern = getActivePatternForNode(state, nodeId, state.selectedPatternId);
+  const linkedPatternsCount = getLinkedPatternCountForNode(state, nodeId);
 
   return `
     <div class="sidebar__header">
       <div>
-        <p class="sidebar__eyebrow">Детальний перегляд вузла</p>
+        <p class="sidebar__eyebrow">Робоча одиниця аналізу</p>
         <h2>${escapeHtml(selectedData.title)}</h2>
       </div>
       <button
@@ -1338,8 +2223,56 @@ function renderSidebarInner(
 
     <div class="sidebar__body">
       <section class="panel-section">
-        <h3>Статус блоку</h3>
+        <h3>Огляд вузла</h3>
+        <article class="entity-card entity-card--diagnostic">
+          <p class="entity-card__copy">${escapeHtml(selectedData.description)}</p>
+          <div class="entity-chip-row">
+            <span class="entity-chip">${escapeHtml(marker.label)}</span>
+            <span class="entity-chip entity-chip--subtle">${linkedPatternsCount} патернів</span>
+            ${
+              nodeMeta?.updatedAt
+                ? `<span class="entity-chip entity-chip--subtle">Оновлено ${escapeHtml(nodeMeta.updatedAt)}</span>`
+                : ""
+            }
+          </div>
+          <p class="entity-card__copy entity-card__copy--muted">${escapeHtml(marker.help)}</p>
+        </article>
+      </section>
+
+      <section class="panel-section">
+        <h3>Стан вузла зараз</h3>
         ${renderStatusSelect(nodeId)}
+      </section>
+
+      <section class="panel-section">
+        <div class="panel-section__split">
+          <h3>Робочі нотатки</h3>
+          ${
+            activePattern
+              ? `
+                <button
+                  type="button"
+                  class="mini-button"
+                  data-open-pattern-detail="${activePattern.id}"
+                >
+                  Відкрити активний патерн
+                </button>
+              `
+              : ""
+          }
+        </div>
+        <form class="editor-form" data-node-note-form>
+          <input type="hidden" name="node_id" value="${escapeHtml(nodeId)}" />
+          <label class="field">
+            <span class="field__label">Що тут відбувається зараз</span>
+            <textarea class="field__input field__input--textarea" name="note">${escapeHtml(nodeMeta?.note ?? "")}</textarea>
+          </label>
+          <div class="editor-form__actions">
+            <button type="submit" class="primary-button">
+              Зберегти нотатку
+            </button>
+          </div>
+        </form>
       </section>
 
       ${
@@ -1389,17 +2322,27 @@ function renderSidebarInner(
           : ""
       }
 
-      ${renderPatternEditor(nodeId)}
-
       ${renderEntitySection(
         "Пов’язані патерни",
         linkedPatterns.map((pattern) => renderPatternCard(nodeId, pattern)),
         "Для цього вузла ще немає прив’язаних патернів.",
       )}
 
-      ${renderPrimaryBottleneckSection(activePattern)}
-
-      ${renderFocusCycleEditor(activePattern)}
+      <section class="panel-section panel-section--accent">
+        <div class="panel-section__split">
+          <h3>Наступна дія</h3>
+          <button
+            type="button"
+            class="mini-button"
+            data-start-pattern="${nodeId}"
+          >
+            Створити патерн
+          </button>
+        </div>
+        <div class="panel-note">
+          Якщо цей вузол регулярно фігурує у збої, винеси проблему в окремий патерн і продовж розбір уже в робочому просторі патерну.
+        </div>
+      </section>
     </div>
   `;
 }
@@ -1586,13 +2529,14 @@ function renderStatusSelect(nodeId: NodeId) {
         ${renderIcon(marker.icon, "status-button__icon")}
         <span>${marker.label}</span>
       </div>
+      <div class="panel-note">${escapeHtml(marker.help)}</div>
       <label class="field">
-        <span class="field__label">Status</span>
+        <span class="field__label">Оцінка вузла</span>
         <select class="field__input" data-status-select data-node-id="${nodeId}">
           ${MARKER_STATES.map(
             (markerState) => `
               <option value="${markerState}" ${current === markerState ? "selected" : ""}>
-                ${markerState}
+                ${escapeHtml(markerStyles[markerState].label)}
               </option>
             `,
           ).join("")}

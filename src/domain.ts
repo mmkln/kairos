@@ -21,6 +21,13 @@ export const MARKER_STATES = [
   "RISK",
   "BOTTLENECK",
 ] as const;
+export const WORKFLOW_STEPS = [
+  "pattern",
+  "links",
+  "cause_tree",
+  "bottleneck",
+  "cycle",
+] as const;
 
 export const STAGE_WIDTH = 4200;
 export const STAGE_HEIGHT = 1680;
@@ -32,10 +39,20 @@ export const ZOOM_STEP = 0.15;
 export const WHEEL_ZOOM_SENSITIVITY = 0.0012;
 export const STAGE_FIT_PADDING = 24;
 
+export type NodeDefinition = {
+  id: string;
+  title: string;
+  description: string;
+  items: string[];
+  problems: string[];
+};
+
 export const nodesData = {
   env: {
     id: "env",
     title: "СЕРЕДОВИЩЕ",
+    description:
+      "Зовнішній контур: простір, правила, люди і сигнали, які або підтримують ритм, або постійно розмивають його.",
     items: [],
     problems: [
       "хаос",
@@ -47,6 +64,8 @@ export const nodesData = {
   input: {
     id: "input",
     title: "INPUT / ВХІД",
+    description:
+      "Усе, що заходить у систему: інформація, можливості, вимоги і ринкові сигнали, з яких формується поле рішень.",
     items: [
       "інформація",
       "стимули",
@@ -61,18 +80,24 @@ export const nodesData = {
   energy: {
     id: "energy",
     title: "ЕНЕРГІЯ",
+    description:
+      "Базовий фізичний і нервовий ресурс. Якщо тут мінус, система не тримає ритм навіть при правильних рішеннях.",
     items: ["сон", "відновлення", "нервова система", "фізичний ресурс"],
     problems: ["не вивозиш", "швидко сиплешся", "ривки замість ритму"],
   },
   attention: {
     id: "attention",
     title: "УВАГА",
+    description:
+      "Контур відбору важливого: що стає фігурою, а що тоне в шумі. Тут вирішується, куди реально йде сила.",
     items: ["куди йде сила", "що стає фігурою", "що губиться в шумі"],
     problems: ["шум", "перемикання", "багато руху, мало просування"],
   },
   perception: {
     id: "perception",
     title: "СПРИЙНЯТТЯ / ІНТЕРПРЕТАЦІЯ",
+    description:
+      "Шар, у якому факти читаються як загроза, шанс або доказ. Тут реальність часто спотворюється ще до рішення.",
     items: ["як подія читається", "факт чи загроза", "можливість чи ризик"],
     problems: [
       "катастрофізація",
@@ -83,6 +108,8 @@ export const nodesData = {
   thinking: {
     id: "thinking",
     title: "МИСЛЕННЯ",
+    description:
+      "Рівень моделей, пріоритетів і причинності. Саме тут симптом має перетворюватись на робочу рамку, а не на новий шум.",
     items: ["аналіз", "причинність", "пріоритезація", "моделі", "рішення"],
     problems: [
       "плутання симптомів і причин",
@@ -93,6 +120,8 @@ export const nodesData = {
   emotions: {
     id: "emotions",
     title: "ЕМОЦІЇ",
+    description:
+      "Сигнали значущості й мобілізації. Тут народжується або контакт із напругою, або втеча від неї.",
     items: [
       "сигнал значущості",
       "напруга",
@@ -106,18 +135,24 @@ export const nodesData = {
   identity: {
     id: "identity",
     title: "ІДЕНТИЧНІСТЬ",
+    description:
+      "Глибинні правила доступу до масштабу: хто я, що мені можна і який рівень гри вважається допустимим.",
     items: ['хто "я"', 'що "мені можна"', 'який масштаб "мій"', 'що "не моє"'],
     problems: ['"це не моє"', '"я не така людина"', "самозменшення масштабу"],
   },
   behavior: {
     id: "behavior",
     title: "ПОВЕДІНКА / OUTPUT",
+    description:
+      "Місце, де рішення стає реальною дією, ритмом або униканням. Тут видно, що система справді робить.",
     items: ["дія", "уникання", "відкладання", "ритм", "повторювані патерни"],
     problems: ["не починаєш", "не втримуєш", "не завершуєш", "немає ритму"],
   },
   result: {
     id: "result",
     title: "РЕЗУЛЬТАТ",
+    description:
+      "Наслідок у реальності: сигнал ринку, успіх, провал, хаос або порядок, який система створює назовні.",
     items: [
       "наслідок у реальності",
       "успіх / провал",
@@ -129,6 +164,8 @@ export const nodesData = {
   feedback: {
     id: "feedback",
     title: "ФІДБЕК / НАВЧАННЯ",
+    description:
+      "Контур, де результат має ставати корекцією моделі. Якщо тут збій, система повторює той самий цикл.",
     items: [
       "що закріпилось",
       "який висновок зроблено",
@@ -143,10 +180,12 @@ export const nodesData = {
   updated_self: {
     id: "updated_self",
     title: "ОНОВЛЕНА СИСТЕМА",
+    description:
+      "Нова норма після циклу: що закріпилось у поведінці, фокусі й самоідентифікації.",
     items: ["нова норма", "новий set point", "нова петля"],
     problems: [],
   },
-} as const;
+} satisfies Record<string, NodeDefinition>;
 
 export type NodeId = keyof typeof nodesData;
 export type MarkerState = (typeof MARKER_STATES)[number];
@@ -166,6 +205,7 @@ export type BreakStage = (typeof BREAK_STAGES)[number];
 export type PatternStatus = (typeof PATTERN_STATUSES)[number];
 export type PatternNodeRole = (typeof PATTERN_LINK_ROLES)[number];
 export type FocusCycleStatus = (typeof FOCUS_CYCLE_STATUSES)[number];
+export type WorkflowStep = (typeof WORKFLOW_STEPS)[number];
 
 export type Pattern = {
   id: string;
@@ -183,6 +223,17 @@ export type PatternNodeLink = {
   patternId: Pattern["id"];
   nodeId: NodeId;
   role: PatternNodeRole;
+};
+
+export type CauseTree = {
+  patternId: Pattern["id"];
+  symptom: string;
+  pattern: string;
+  mechanism: string;
+  repeatedCause: string;
+  root: string;
+  architecturalConclusion: string;
+  test: string;
 };
 
 export type BottleneckSelection = {
@@ -203,6 +254,12 @@ export type FocusCycle = {
   startDate: string;
   reviewDate: string;
   status: FocusCycleStatus;
+};
+
+export type NodeMeta = {
+  nodeId: NodeId;
+  note: string;
+  updatedAt: string;
 };
 
 export const nodeOrder: NodeId[] = [
@@ -261,13 +318,30 @@ export const INITIAL_PATTERN_NODE_LINKS: PatternNodeLink[] = [
   { patternId: "pattern-choice-path", nodeId: "feedback", role: "consequence" },
 ];
 
+export const INITIAL_CAUSE_TREES: CauseTree[] = [
+  {
+    patternId: "pattern-choice-path",
+    symptom: "Не можу вибрати шлях і зависаю до старту.",
+    pattern:
+      "Коли з’являється багато можливостей, я не стискаю їх до однієї рамки і відкладаю рішення.",
+    mechanism:
+      "Мислення намагається уникнути хибної ставки, тому нескінченно перевідкриває список варіантів.",
+    repeatedCause:
+      "Кожен варіант оцінюється окремо, без єдиних критеріїв і без фінального правила вибору.",
+    root: "Немає інтегрованої машини стратегічної навігації.",
+    architecturalConclusion:
+      "Потрібна проста система вибору шляху, а не ще більше паралельного мислення.",
+    test: "Зібрати 3-5 маршрутів і прогнати їх через один набір критеріїв до одного рішення.",
+  },
+];
+
 export const INITIAL_BOTTLENECK_SELECTIONS: BottleneckSelection[] = [
   {
     id: "bsel-pattern-choice-path-primary",
     patternId: "pattern-choice-path",
     nodeId: "thinking",
     isPrimary: true,
-    notes: "Головне вузьке місце в цьому патерні сидить у виборі рамки мислення.",
+    notes: "Головне вузьке місце сидить у рамці мислення, а не в кількості варіантів.",
   },
 ];
 
@@ -291,18 +365,47 @@ export const INITIAL_FOCUS_CYCLES: FocusCycle[] = [
   },
 ];
 
+export const INITIAL_NODE_META: NodeMeta[] = [
+  {
+    nodeId: "thinking",
+    note: "Тут часто плутаються критерії вибору й саме через це патерн розмазується.",
+    updatedAt: "2026-04-13",
+  },
+];
+
 export const breakStageLabels: Record<BreakStage, string> = {
-  before_start: "Before Start",
-  start: "Start",
-  sustain: "Sustain",
-  confrontation: "Confrontation",
-  feedback: "Feedback",
+  before_start: "До старту",
+  start: "На старті",
+  sustain: "На етапі утримання",
+  confrontation: "У зіткненні з ризиком",
+  feedback: "На етапі фідбеку",
 };
 
 export const patternRoleLabels: Record<PatternNodeRole, string> = {
-  origin: "Origin",
-  affected: "Affected",
-  consequence: "Consequence",
+  origin: "Джерело",
+  affected: "Залучений вузол",
+  consequence: "Наслідок",
+};
+
+export const patternStatusLabels: Record<PatternStatus, string> = {
+  draft: "Чернетка",
+  active: "Активний",
+  archived: "Архів",
+};
+
+export const focusCycleStatusLabels: Record<FocusCycleStatus, string> = {
+  active: "Активний",
+  paused: "Пауза",
+  completed: "Завершено",
+  broken: "Зірвано",
+};
+
+export const workflowStepLabels: Record<WorkflowStep, string> = {
+  pattern: "Патерн",
+  links: "Вузли",
+  cause_tree: "Причини",
+  bottleneck: "Вузьке місце",
+  cycle: "Цикл",
 };
 
 export const markerStyles: Record<
@@ -310,32 +413,38 @@ export const markerStyles: Record<
   {
     className: string;
     icon: IconName;
-    label: MarkerState;
+    label: string;
+    help: string;
   }
 > = {
   UNKNOWN: {
     className: "marker--unknown",
     icon: "help-circle",
-    label: "UNKNOWN",
+    label: "Не оцінено",
+    help: "Вузол ще не проходив явну оцінку.",
   },
   OK: {
     className: "marker--ok",
     icon: "check-circle",
-    label: "OK",
+    label: "Стабільно",
+    help: "Зараз не виглядає проблемною точкою.",
   },
   INVOLVED: {
     className: "marker--involved",
     icon: "info",
-    label: "INVOLVED",
+    label: "Залучено",
+    help: "Вузол впливає на патерн, але не є головним обмеженням.",
   },
   RISK: {
     className: "marker--risk",
     icon: "alert-triangle",
-    label: "RISK",
+    label: "Ризик",
+    help: "Вузол може підсилювати збій або зривати цикл.",
   },
   BOTTLENECK: {
     className: "marker--bottleneck",
     icon: "alert-circle",
-    label: "BOTTLENECK",
+    label: "Вузьке місце",
+    help: "Це основна точка втручання для поточного циклу.",
   },
 };

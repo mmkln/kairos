@@ -2,25 +2,31 @@ import { appDataAccessor } from "./data-access";
 import {
   FOCUS_CYCLE_STATUSES,
   INITIAL_BOTTLENECK_SELECTIONS,
+  INITIAL_CAUSE_TREES,
   INITIAL_FOCUS_CYCLES,
+  INITIAL_NODE_META,
   INITIAL_PATTERNS,
   INITIAL_PATTERN_NODE_LINKS,
   nodesData,
   type BottleneckSelection,
+  type CauseTree,
   type FocusCycle,
   type FocusCycleStatus,
   type NodeId,
+  type NodeMeta,
   type Pattern,
   type PatternNodeLink,
-  type PatternNodeRole,
   type PatternStatus,
+  type WorkflowStep,
 } from "./domain";
 
 export type DiagnosticState = {
   patterns: Pattern[];
   patternNodeLinks: PatternNodeLink[];
+  causeTrees: CauseTree[];
   bottleneckSelections: BottleneckSelection[];
   focusCycles: FocusCycle[];
+  nodeMeta: NodeMeta[];
 };
 
 export type PatternEditorDraft = {
@@ -32,7 +38,16 @@ export type PatternEditorDraft = {
   trigger: string;
   breakStage: Pattern["breakStage"];
   status: PatternStatus;
-  nodeRole: PatternNodeRole;
+};
+
+export type CauseTreeDraft = {
+  symptom: string;
+  pattern: string;
+  mechanism: string;
+  repeatedCause: string;
+  root: string;
+  architecturalConclusion: string;
+  test: string;
 };
 
 export function getInitialDiagnosticState(): DiagnosticState {
@@ -48,12 +63,22 @@ export function getInitialDiagnosticState(): DiagnosticState {
     patternNodeLinks: Array.isArray(saved?.patternNodeLinks)
       ? (saved.patternNodeLinks as PatternNodeLink[])
       : INITIAL_PATTERN_NODE_LINKS,
+    causeTrees: Array.isArray(saved?.causeTrees)
+      ? saved.causeTrees
+          .map((causeTree) => normalizeCauseTree(causeTree))
+          .filter((causeTree): causeTree is CauseTree => Boolean(causeTree))
+      : INITIAL_CAUSE_TREES,
     bottleneckSelections,
     focusCycles: Array.isArray(saved?.focusCycles)
       ? saved.focusCycles
           .map((cycle) => normalizeFocusCycle(cycle, bottleneckSelections))
           .filter((cycle): cycle is FocusCycle => Boolean(cycle))
       : INITIAL_FOCUS_CYCLES,
+    nodeMeta: Array.isArray(saved?.nodeMeta)
+      ? saved.nodeMeta
+          .map((item) => normalizeNodeMeta(item))
+          .filter((item): item is NodeMeta => Boolean(item))
+      : INITIAL_NODE_META,
   };
 }
 
@@ -61,8 +86,10 @@ export function persistDiagnosticState(state: DiagnosticState) {
   appDataAccessor.saveDiagnosticState({
     patterns: state.patterns,
     patternNodeLinks: state.patternNodeLinks,
+    causeTrees: state.causeTrees,
     bottleneckSelections: state.bottleneckSelections,
     focusCycles: state.focusCycles,
+    nodeMeta: state.nodeMeta,
   });
 }
 
@@ -75,6 +102,13 @@ export function getPatternsForNode(state: DiagnosticState, nodeId: NodeId) {
     getPatternLinksForNode(state, nodeId).map((link) => link.patternId),
   );
   return state.patterns.filter((pattern) => patternIds.has(pattern.id));
+}
+
+export function getLinkedPatternCountForNode(
+  state: DiagnosticState,
+  nodeId: NodeId,
+) {
+  return getPatternsForNode(state, nodeId).length;
 }
 
 export function findPatternById(
@@ -90,15 +124,9 @@ export function findPatternById(
 
 export function getPatternEditorDraft(
   state: DiagnosticState,
-  nodeId: NodeId,
   editingPatternId: Pattern["id"] | null,
 ): PatternEditorDraft {
   const editingPattern = findPatternById(state, editingPatternId);
-  const nodeLink = editingPattern
-    ? state.patternNodeLinks.find(
-        (link) => link.patternId === editingPattern.id && link.nodeId === nodeId,
-      ) ?? null
-    : null;
 
   return {
     patternId: editingPattern?.id ?? "",
@@ -109,20 +137,19 @@ export function getPatternEditorDraft(
     trigger: editingPattern?.trigger ?? "",
     breakStage: editingPattern?.breakStage ?? "before_start",
     status: editingPattern?.status ?? "active",
-    nodeRole: nodeLink?.role ?? "affected",
   };
 }
 
 export function getActivePatternForNode(
   state: DiagnosticState,
   nodeId: NodeId,
-  editingPatternId: Pattern["id"] | null,
+  selectedPatternId: Pattern["id"] | null,
 ) {
   const linkedPatterns = getPatternsForNode(state, nodeId);
-  const editingPattern = findPatternById(state, editingPatternId);
+  const selectedPattern = findPatternById(state, selectedPatternId);
 
-  if (editingPattern && linkedPatterns.some((pattern) => pattern.id === editingPattern.id)) {
-    return editingPattern;
+  if (selectedPattern && linkedPatterns.some((pattern) => pattern.id === selectedPattern.id)) {
+    return selectedPattern;
   }
 
   return linkedPatterns[0] ?? null;
@@ -156,6 +183,94 @@ export function getLinkedNodesForPattern(
     }));
 }
 
+export function getPatternLinkRole(
+  state: DiagnosticState,
+  patternId: Pattern["id"],
+  nodeId: NodeId,
+) {
+  return (
+    state.patternNodeLinks.find(
+      (link) => link.patternId === patternId && link.nodeId === nodeId,
+    )?.role ?? null
+  );
+}
+
+export function getCauseTreeForPattern(
+  state: DiagnosticState,
+  patternId: Pattern["id"] | null,
+) {
+  if (!patternId) {
+    return null;
+  }
+
+  return state.causeTrees.find((causeTree) => causeTree.patternId === patternId) ?? null;
+}
+
+export function getCauseTreeDraft(
+  state: DiagnosticState,
+  patternId: Pattern["id"] | null,
+): CauseTreeDraft {
+  const causeTree = getCauseTreeForPattern(state, patternId);
+
+  return {
+    symptom: causeTree?.symptom ?? "",
+    pattern: causeTree?.pattern ?? "",
+    mechanism: causeTree?.mechanism ?? "",
+    repeatedCause: causeTree?.repeatedCause ?? "",
+    root: causeTree?.root ?? "",
+    architecturalConclusion: causeTree?.architecturalConclusion ?? "",
+    test: causeTree?.test ?? "",
+  };
+}
+
+export function isCauseTreeComplete(causeTree: CauseTree | null) {
+  if (!causeTree) {
+    return false;
+  }
+
+  return [
+    causeTree.symptom,
+    causeTree.pattern,
+    causeTree.mechanism,
+    causeTree.repeatedCause,
+    causeTree.root,
+    causeTree.architecturalConclusion,
+    causeTree.test,
+  ].every((field) => field.trim().length > 0);
+}
+
+export function getWorkflowStepForPattern(
+  state: DiagnosticState,
+  patternId: Pattern["id"] | null,
+): WorkflowStep {
+  if (!patternId) {
+    return "pattern";
+  }
+
+  const linkedNodes = getLinkedNodesForPattern(state, patternId);
+  const causeTree = getCauseTreeForPattern(state, patternId);
+  const bottleneck = getPrimaryBottleneckForPattern(state, patternId);
+  const cycle = getActiveFocusCycleForPattern(state, patternId);
+
+  if (linkedNodes.length === 0) {
+    return "links";
+  }
+
+  if (!isCauseTreeComplete(causeTree)) {
+    return "cause_tree";
+  }
+
+  if (!bottleneck) {
+    return "bottleneck";
+  }
+
+  if (!cycle) {
+    return "cycle";
+  }
+
+  return "cycle";
+}
+
 export function getActiveFocusCycleForPattern(
   state: DiagnosticState,
   patternId: Pattern["id"] | null,
@@ -167,20 +282,16 @@ export function getActiveFocusCycleForPattern(
   return state.focusCycles.find((cycle) => cycle.patternId === patternId) ?? null;
 }
 
-export function getLinkedPatternsForPattern(
-  state: DiagnosticState,
-  patternId: Pattern["id"],
-) {
-  const linkedNodeIds = new Set(
-    state.patternNodeLinks
-      .filter((link) => link.patternId === patternId)
-      .map((link) => link.nodeId),
+export function getActiveFocusCycle(state: DiagnosticState) {
+  return (
+    state.focusCycles.find((cycle) => cycle.status === "active") ??
+    state.focusCycles[0] ??
+    null
   );
+}
 
-  return [...linkedNodeIds].map((nodeId) => ({
-    nodeId,
-    title: nodesData[nodeId].title,
-  }));
+export function getNodeMeta(state: DiagnosticState, nodeId: NodeId) {
+  return state.nodeMeta.find((item) => item.nodeId === nodeId) ?? null;
 }
 
 function normalizeFocusCycle(
@@ -231,6 +342,53 @@ function normalizeFocusCycle(
   };
 }
 
+function normalizeCauseTree(rawCauseTree: unknown) {
+  if (!rawCauseTree || typeof rawCauseTree !== "object") {
+    return null;
+  }
+
+  const candidate = rawCauseTree as Record<string, unknown>;
+  const patternId =
+    typeof candidate.patternId === "string" ? candidate.patternId.trim() : "";
+
+  if (!patternId) {
+    return null;
+  }
+
+  return {
+    patternId,
+    symptom: getStringField(candidate.symptom),
+    pattern: getStringField(candidate.pattern),
+    mechanism: getStringField(candidate.mechanism),
+    repeatedCause: getStringField(candidate.repeatedCause),
+    root: getStringField(candidate.root),
+    architecturalConclusion: getStringField(candidate.architecturalConclusion),
+    test: getStringField(candidate.test),
+  };
+}
+
+function normalizeNodeMeta(rawNodeMeta: unknown) {
+  if (!rawNodeMeta || typeof rawNodeMeta !== "object") {
+    return null;
+  }
+
+  const candidate = rawNodeMeta as Record<string, unknown>;
+  const nodeId =
+    typeof candidate.nodeId === "string" && candidate.nodeId in nodesData
+      ? (candidate.nodeId as NodeId)
+      : null;
+
+  if (!nodeId) {
+    return null;
+  }
+
+  return {
+    nodeId,
+    note: getStringField(candidate.note),
+    updatedAt: getStringField(candidate.updatedAt),
+  };
+}
+
 function getPrimaryNodeIdFromCycleCandidate(
   candidate: Record<string, unknown>,
   bottleneckSelections: BottleneckSelection[],
@@ -259,4 +417,8 @@ function isFocusCycleStatus(value: unknown): value is FocusCycleStatus {
     typeof value === "string" &&
     FOCUS_CYCLE_STATUSES.includes(value as FocusCycleStatus)
   );
+}
+
+function getStringField(value: unknown) {
+  return typeof value === "string" ? value : "";
 }

@@ -6,9 +6,10 @@ type StorageLike = {
 export type DiagnosticSnapshot = {
   patterns: unknown[];
   patternNodeLinks: unknown[];
-  causeTrees?: Record<string, unknown>;
+  causeTrees?: Record<string, unknown>[] | unknown[];
   bottleneckSelections?: unknown[];
   focusCycles?: unknown[];
+  nodeMeta?: unknown[];
 };
 
 export type AppDataAccessor = {
@@ -19,7 +20,8 @@ export type AppDataAccessor = {
 };
 
 const MARKERS_KEY = "kairos-markers-v1";
-const DIAGNOSTIC_KEY = "kairos-diagnostic-v1";
+const DIAGNOSTIC_KEY = "kairos-diagnostic-v2";
+const LEGACY_DIAGNOSTIC_KEYS = ["kairos-diagnostic-v1"];
 
 function createStorageAccessor(storage: StorageLike): AppDataAccessor {
   return {
@@ -30,7 +32,15 @@ function createStorageAccessor(storage: StorageLike): AppDataAccessor {
       writeJson(storage, MARKERS_KEY, markers);
     },
     loadDiagnosticState() {
-      return readJson<DiagnosticSnapshot>(storage, DIAGNOSTIC_KEY);
+      for (const key of [DIAGNOSTIC_KEY, ...LEGACY_DIAGNOSTIC_KEYS]) {
+        const snapshot = readJson<DiagnosticSnapshot>(storage, key);
+
+        if (snapshot) {
+          return snapshot;
+        }
+      }
+
+      return null;
     },
     saveDiagnosticState(snapshot) {
       writeJson(storage, DIAGNOSTIC_KEY, snapshot);
